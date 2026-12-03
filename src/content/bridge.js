@@ -51,12 +51,24 @@
       sendSettings();
     } else if (msg.type === 'status') {
       lastStatus = msg.status;
+    } else if (msg.type === 'calibrated' && msg.patch) {
+      // Only the two calibrated numbers, checked like any stored setting.
+      const patch = {};
+      for (const k of ['nippleSpread', 'nippleHeight']) {
+        if (typeof msg.patch[k] === 'number' && Number.isFinite(msg.patch[k])) patch[k] = msg.patch[k];
+      }
+      settings = meetShirtCleanSettings({ ...settings, ...patch });
+      chrome.storage.sync.set(patch).catch((err) => console.warn('[meet-shirt] saving calibration failed', err));
     }
   });
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg) return;
     if (msg.type === 'getStatus') sendResponse(lastStatus);
+    if (msg.type === 'calibrate') {
+      window.postMessage({ source: 'meet-shirt-bridge', type: 'calibrate' }, location.origin);
+      sendResponse({ ok: true });
+    }
     // Live preview from the popup while a slider is dragged; the popup saves
     // to storage separately, at a rate storage.sync allows.
     if (msg.type === 'preview' && msg.patch && typeof msg.patch === 'object') {

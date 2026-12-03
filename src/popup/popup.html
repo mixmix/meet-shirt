@@ -16,59 +16,66 @@
     <fieldset>
       <legend>Cover with</legend>
       <div class="modes">
-        <label><input type="radio" name="mode" value="shirt" /> 👕 T-shirt</label>
-        <label><input type="radio" name="mode" value="singlet" /> 🎽 Singlet</label>
-        <label><input type="radio" name="mode" value="dressShirt" /> 👔 Dress shirt</label>
+        <label><input type="radio" name="mode" value="shirt" /> 👕 Shirt</label>
         <label><input type="radio" name="mode" value="suit" /> 🤵 Suit</label>
+        <label><input type="radio" name="mode" value="topo" /> 🌈 Rainbow</label>
         <label><input type="radio" name="mode" value="stars" /> ⭐ Stars</label>
         <label><input type="radio" name="mode" value="hearts" /> ❤️ Hearts</label>
-        <label><input type="radio" name="mode" value="emoji" /> Emoji <input type="text" id="emoji" class="emoji" maxlength="16" aria-label="Emoji to cover with" /></label>
+        <label><input type="radio" name="mode" value="emoji" /> Emoji <input type="text" id="emoji" class="emoji" maxlength="16" aria-label="Emoji to cover with" /><button type="button" id="emojiPick" class="emoji-pick" aria-expanded="false" aria-controls="emojiGrid" title="Pick an emoji">▾</button></label>
         <label><input type="radio" name="mode" value="bar" /> ▬ Censor bar</label>
       </div>
-      <label class="row">Color <input type="color" id="shirtColor" /> <span class="hint">(suit: jacket colour)</span></label>
+      <div id="emojiGrid" class="emoji-grid" role="listbox" aria-label="Emoji" hidden></div>
+      <label class="row col" id="sleevesRow">Sleeves
+        <input type="range" id="sleeves" min="0" max="1" step="0.01" />
+        <span class="ends"><span>← vest</span><span>long sleeves →</span></span>
+      </label>
+      <label class="row" id="colorRow">Color <input type="color" id="shirtColor" /> <span class="hint">(suit: jacket colour)</span></label>
+      <label class="row col">Match room lighting
+        <input type="range" id="lighting" min="0" max="1" step="0.05" />
+        <span class="ends"><span>← flat</span><span>lit like the room →</span></span>
+      </label>
+      <label class="row col">Smoothing
+        <input type="range" id="smoothing" min="0" max="1" step="0.05" />
+        <span class="ends"><span>← quick</span><span>steady →</span></span>
+      </label>
     </fieldset>
 
-    <fieldset>
+    <fieldset id="fitSection">
       <legend>Shirt fit</legend>
       <p class="hint" style="margin:2px 0 0">The neckline auto-fits below your chin. Tune while watching your self-view.</p>
-      <label class="row col">Up / down <span class="hint">← higher · lower →</span> <output id="necklineOffsetOut"></output>
+      <label class="row col">Up / down
         <input type="range" id="necklineOffset" min="-0.2" max="0.2" step="0.01" />
+        <span class="ends"><span>← higher</span><span>lower →</span></span>
       </label>
-      <label class="row col">Left / right <output id="shirtShiftXOut"></output>
+      <label class="row col">Left / right
         <input type="range" id="shirtShiftX" min="-0.2" max="0.2" step="0.01" />
+        <span class="ends"><span>← left</span><span>right →</span></span>
       </label>
-      <label class="row col">Fit <span class="hint">← skin tight · baggy →</span> <output id="shirtFitOut"></output>
+      <label class="row col">Fit
         <input type="range" id="shirtFit" min="0.8" max="1.35" step="0.01" />
-      </label>
-      <label class="row col">Smoothing <span class="hint">← quick · steady →</span> <output id="smoothingOut"></output>
-        <input type="range" id="smoothing" min="0" max="1" step="0.05" />
+        <span class="ends"><span>← skin tight</span><span>baggy →</span></span>
       </label>
       <button id="resetFit" type="button">Reset</button>
       <label class="row"><input type="checkbox" id="showArms" /> Show hands/arms in front of the shirt <span class="hint">(experimental)</span></label>
     </fieldset>
 
-    <fieldset>
-      <legend>Nipple position</legend>
-      <p class="hint" style="margin:2px 0 0">Tune while watching your self-view. Units are shoulder widths from MediaPipe's shoulder joints.</p>
-      <label class="row col">Spread from centre <output id="nippleSpreadOut"></output>
-        <input type="range" id="nippleSpread" min="0.15" max="0.55" step="0.01" />
-      </label>
-      <label class="row col">Height below shoulders <output id="nippleHeightOut"></output>
-        <input type="range" id="nippleHeight" min="0.1" max="0.6" step="0.01" />
-      </label>
-      <label class="row col">Pasties / emoji / bar size <output id="coverSizeOut"></output>
+    <fieldset id="nippleSection">
+      <legend>Nipples</legend>
+      <label class="row col">Pasties / emoji / bar size
         <input type="range" id="coverSize" min="0.5" max="2" step="0.05" />
+        <span class="ends"><span>← smaller</span><span>bigger →</span></span>
       </label>
-      <button id="resetNipples" type="button">Reset</button>
+      <button id="calibrate" type="button">Calibrate</button> <button id="resetNipples" type="button">Reset</button>
+      <p class="hint" style="margin:4px 0 0">Calibrate fills the Meet window with your camera, with glowing areas where it thinks your nipples are. Click on each nipple, or press "Use highlighted". Only you see it. Reset goes back to the default position.</p>
     </fieldset>
 
     <fieldset>
       <legend>When</legend>
       <label class="row"><input type="radio" name="trigger" value="auto" /> Only when I look shirtless</label>
       <label class="row"><input type="radio" name="trigger" value="always" /> Always</label>
-      <label class="row col">
-        Shirtless sensitivity <span class="hint">higher = covers more readily</span>
+      <label class="row col">Shirtless sensitivity
         <input type="range" id="sensitivity" min="0" max="100" step="5" />
+        <span class="ends"><span>← covers less readily</span><span>more readily →</span></span>
       </label>
       <label class="row"><input type="checkbox" id="fallbackBlur" /> Blur if tracking is lost while uncovered</label>
     </fieldset>

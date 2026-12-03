@@ -90,14 +90,61 @@ button {
   font: inherit;
   padding: 2px 10px;
 }
-output {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
 
 input.emoji {
   width: 2.6em;
   font-size: 16px;
   text-align: center;
   margin-left: 4px;
+}
+
+button.emoji-pick {
+  margin: 0 0 0 2px;
+  padding: 1px 5px;
+  font-size: 11px;
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+  margin: 6px 0 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.emoji-grid[hidden] {
+  display: none;
+}
+
+.emoji-grid button {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1;
+  padding: 3px 0;
+  border: 1px solid transparent;
+  background: none;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.emoji-grid button:hover,
+.emoji-grid button:focus-visible,
+.emoji-grid button[aria-selected='true'] {
+  border-color: #888;
+  background: rgba(127, 127, 127, 0.15);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Slider ends: what each direction does, under each end of the track. */
+.ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: -2px;
 }

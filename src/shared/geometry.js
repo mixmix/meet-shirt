@@ -82,9 +82,9 @@
       const mm = { x: (ml.x + mr.x) / 2, y: (ml.y + mr.y) / 2 };
       const chin = { x: mm.x + (mm.x - nose.x) * 1.6, y: mm.y + (mm.y - nose.y) * 1.6 };
       const chinB = ((chin.x - mid.x) * d.x + (chin.y - mid.y) * d.y) / W;
-      // The side of the neck sits a little below the chin and always above
-      // the shoulder joints.
-      neckB = Math.max(-0.5, Math.min(-0.15, chinB + 0.1));
+      // On a webcam (slightly above, looking down) the sides of the neck meet
+      // the shoulders at about chin height; always above the shoulder joints.
+      neckB = Math.max(-0.5, Math.min(-0.15, chinB + 0.03));
     }
 
     return {
@@ -118,7 +118,9 @@
   function nipples(tf, cal) {
     const spread = cal && cal.spread != null ? cal.spread : 0.3;
     const b = cal && cal.height != null ? cal.height : 0.36;
-    const shift = -0.2 * tf.turn;
+    // MediaPipe's z is smaller for the shoulder nearer the camera, so
+    // `turn` < 0 means the +u shoulder is nearer and the far shoulder is -u.
+    const shift = 0.2 * tf.turn;
     return [spread + shift, -spread + shift].map((a) => ({ ...tf.at(a, b), a, b }));
   }
 

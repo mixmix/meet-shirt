@@ -18,14 +18,14 @@ Consider "Meet Shirt for Google Meet" or a name without "Meet" if review objects
 
 **Summary** (132 characters max):
 
-> Wear a virtual T-shirt, singlet, suit or pasties in Google Meet when you're on camera shirtless. Video never leaves your computer.
+> Wear a virtual shirt, suit, rainbow bodysuit or pasties in Google Meet when you're on camera shirtless. Video never leaves your computer.
 
 **Description:**
 
 > Hot day? Just out of the shower? Meet Shirt puts a virtual shirt on you in Google Meet, so nobody in the call sees you shirtless.
 >
 > • Covers you all the time, or set it to notice when you're shirtless and cover you only then
-> • Choose a T-shirt, singlet, dress shirt or suit, or go cheeky with stars, hearts, a censor bar or any emoji you like (🥩, anyone?)
+> • Choose a shirt (vest to long sleeves), a suit or a rainbow heat-map bodysuit, or go cheeky with stars, hearts, a censor bar or any emoji you like (🥩, anyone?)
 > • Fits your body: the neckline follows your chin, with sliders for position and tight-to-baggy fit
 > • Fail-safe blur if tracking is ever lost while you're uncovered
 > • Private by design: all video processing happens on your computer, and nothing is uploaded or tracked

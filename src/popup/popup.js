@@ -1,7 +1,7 @@
 const DEFAULTS = globalThis.MEET_SHIRT_DEFAULTS;
 
 const $ = (id) => document.getElementById(id);
-const SLIDERS = ['nippleSpread', 'nippleHeight', 'coverSize', 'necklineOffset', 'shirtShiftX', 'shirtFit', 'smoothing'];
+const SLIDERS = ['sleeves', 'coverSize', 'lighting', 'necklineOffset', 'shirtShiftX', 'shirtFit', 'smoothing'];
 
 function bind(settings) {
   $('enabled').checked = settings.enabled;
@@ -13,10 +13,22 @@ function bind(settings) {
   $('showArms').checked = settings.showArms;
   for (const k of SLIDERS) {
     $(k).value = String(settings[k]);
-    $(`${k}Out`).textContent = Number(settings[k]).toFixed(2);
   }
   for (const el of document.querySelectorAll('input[name=mode]')) el.checked = el.value === settings.mode;
+  showSections(settings.mode);
   for (const el of document.querySelectorAll('input[name=trigger]')) el.checked = el.value === settings.trigger;
+}
+
+// Only the options that apply to the chosen cover: fit for garments,
+// position and size for things placed on the nipples, colour where there's
+// something to colour.
+const GARMENT_MODES = new Set(['shirt', 'suit']);
+const NIPPLE_MODES = new Set(['stars', 'hearts', 'emoji', 'bar']);
+function showSections(mode) {
+  $('fitSection').hidden = !GARMENT_MODES.has(mode);
+  $('nippleSection').hidden = !NIPPLE_MODES.has(mode);
+  $('sleevesRow').hidden = mode !== 'shirt';
+  $('colorRow').hidden = mode === 'emoji' || mode === 'bar' || mode === 'topo';
 }
 
 // storage.sync allows 120 writes a minute, and a slider drag fires an input
@@ -74,33 +86,95 @@ const firstGrapheme = (text) => {
 $('emoji').addEventListener('input', (e) => {
   const one = firstGrapheme(e.target.value.trim());
   if (!one) return;
-  e.target.value = one;
-  for (const el of document.querySelectorAll('input[name=mode]')) el.checked = el.value === 'emoji';
-  save({ emoji: one, mode: 'emoji' });
+  setEmoji(one);
 });
+const setEmoji = (one) => {
+  $('emoji').value = one;
+  for (const el of document.querySelectorAll('input[name=mode]')) el.checked = el.value === 'emoji';
+  showSections('emoji');
+  for (const b of $('emojiGrid').children) b.setAttribute('aria-selected', String(b.textContent === one));
+  save({ emoji: one, mode: 'emoji' });
+};
+
+// A short list of picks; any other emoji can be typed or pasted in the box.
+const EMOJI_CHOICES = ['🥩', '🍒', '🍩', '🍪', '🌸', '⭐', '❤️', '🔥', '👀', '🎯', '🍑', '🍆', '🥚', '🍓', '🍋', '🌼', '🐙', '🦀', '🐝', '🦋', '💥', '🚫', '🔞', '🙈'];
+for (const e of EMOJI_CHOICES) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = e;
+  b.setAttribute('role', 'option');
+  b.addEventListener('click', () => {
+    setEmoji(e);
+    toggleGrid(false);
+  });
+  $('emojiGrid').append(b);
+}
+function toggleGrid(open) {
+  $('emojiGrid').hidden = !open;
+  $('emojiPick').setAttribute('aria-expanded', String(open));
+  if (open) {
+    const cur = [...$('emojiGrid').children].find((b) => b.textContent === $('emoji').value);
+    for (const b of $('emojiGrid').children) b.setAttribute('aria-selected', String(b === cur));
+    (cur || $('emojiGrid').firstChild).focus();
+  }
+}
+$('emojiPick').addEventListener('click', (e) => {
+  e.preventDefault(); // inside a <label>: don't also toggle the radio
+  toggleGrid($('emojiGrid').hidden);
+});
+$('emojiGrid').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    toggleGrid(false);
+    $('emojiPick').focus();
+  }
+});
+
 $('sensitivity').addEventListener('change', (e) => save({ sensitivity: Number(e.target.value) }));
 $('fallbackBlur').addEventListener('change', (e) => save({ fallbackBlur: e.target.checked }));
 $('debug').addEventListener('change', (e) => save({ debug: e.target.checked }));
 $('showArms').addEventListener('change', (e) => save({ showArms: e.target.checked }));
 for (const k of SLIDERS) {
   $(k).addEventListener('input', (e) => {
-    $(`${k}Out`).textContent = Number(e.target.value).toFixed(2);
     save({ [k]: Number(e.target.value) });
   });
 }
 function resetSliders(keys) {
   const patch = {};
   for (const k of keys) {
-    $(k).value = String(DEFAULTS[k]);
-    $(`${k}Out`).textContent = DEFAULTS[k].toFixed(2);
     patch[k] = DEFAULTS[k];
+    if (!$(k)) continue; // set by calibration, no slider
+    $(k).value = String(DEFAULTS[k]);
   }
   save(patch);
 }
+$('calibrate').addEventListener('click', async () => {
+  const id = await activeTabId();
+  try {
+    if (id === null) throw new Error('no tab');
+    await chrome.tabs.sendMessage(id, { type: 'calibrate' });
+  } catch {
+    $('status').textContent = 'Open your Meet tab, with the camera on, to calibrate.';
+    return;
+  }
+  window.close(); // the panel is in the Meet tab
+});
+// Calibration saves from the Meet tab; show the new values here.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'sync') return;
+  for (const k of SLIDERS) {
+    if (!changes[k] || k in pending) continue;
+    const v = changes[k].newValue;
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    $(k).value = String(v);
+  }
+});
 $('resetNipples').addEventListener('click', () => resetSliders(['nippleSpread', 'nippleHeight', 'coverSize']));
-$('resetFit').addEventListener('click', () => resetSliders(['necklineOffset', 'shirtShiftX', 'shirtFit', 'smoothing']));
+$('resetFit').addEventListener('click', () => resetSliders(['necklineOffset', 'shirtShiftX', 'shirtFit']));
 for (const el of document.querySelectorAll('input[name=mode]')) {
-  el.addEventListener('change', () => save({ mode: el.value }));
+  el.addEventListener('change', () => {
+    showSections(el.value);
+    save({ mode: el.value });
+  });
 }
 for (const el of document.querySelectorAll('input[name=trigger]')) {
   el.addEventListener('change', () => save({ trigger: el.value }));
