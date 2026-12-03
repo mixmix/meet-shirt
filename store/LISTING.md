@@ -24,8 +24,8 @@ Consider "Meet Shirt for Google Meet" or a name without "Meet" if review objects
 
 > Hot day? Just out of the shower? Meet Shirt puts a virtual shirt on you in Google Meet, so nobody in the call sees you shirtless.
 >
-> • Automatically notices when you're shirtless and covers you, or set it to always cover
-> • Choose a T-shirt, singlet, dress shirt or suit, or go cheeky with stars, hearts or a censor bar
+> • Covers you all the time, or set it to notice when you're shirtless and cover you only then
+> • Choose a T-shirt, singlet, dress shirt or suit, or go cheeky with stars, hearts, a censor bar or any emoji you like (🥩, anyone?)
 > • Fits your body: the neckline follows your chin, with sliders for position and tight-to-baggy fit
 > • Fail-safe blur if tracking is ever lost while you're uncovered
 > • Private by design: all video processing happens on your computer, and nothing is uploaded or tracked

@@ -82,7 +82,9 @@
       const mm = { x: (ml.x + mr.x) / 2, y: (ml.y + mr.y) / 2 };
       const chin = { x: mm.x + (mm.x - nose.x) * 1.6, y: mm.y + (mm.y - nose.y) * 1.6 };
       const chinB = ((chin.x - mid.x) * d.x + (chin.y - mid.y) * d.y) / W;
-      neckB = Math.max(-0.42, Math.min(-0.05, chinB + 0.2));
+      // The side of the neck sits a little below the chin and always above
+      // the shoulder joints.
+      neckB = Math.max(-0.5, Math.min(-0.15, chinB + 0.1));
     }
 
     return {

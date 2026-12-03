@@ -22,6 +22,7 @@
         <label><input type="radio" name="mode" value="suit" /> 🤵 Suit</label>
         <label><input type="radio" name="mode" value="stars" /> ⭐ Stars</label>
         <label><input type="radio" name="mode" value="hearts" /> ❤️ Hearts</label>
+        <label><input type="radio" name="mode" value="emoji" /> Emoji <input type="text" id="emoji" class="emoji" maxlength="16" aria-label="Emoji to cover with" /></label>
         <label><input type="radio" name="mode" value="bar" /> ▬ Censor bar</label>
       </div>
       <label class="row">Color <input type="color" id="shirtColor" /> <span class="hint">(suit: jacket colour)</span></label>
@@ -39,6 +40,9 @@
       <label class="row col">Fit <span class="hint">← skin tight · baggy →</span> <output id="shirtFitOut"></output>
         <input type="range" id="shirtFit" min="0.8" max="1.35" step="0.01" />
       </label>
+      <label class="row col">Smoothing <span class="hint">← quick · steady →</span> <output id="smoothingOut"></output>
+        <input type="range" id="smoothing" min="0" max="1" step="0.05" />
+      </label>
       <button id="resetFit" type="button">Reset</button>
       <label class="row"><input type="checkbox" id="showArms" /> Show hands/arms in front of the shirt <span class="hint">(experimental)</span></label>
     </fieldset>
@@ -51,6 +55,9 @@
       </label>
       <label class="row col">Height below shoulders <output id="nippleHeightOut"></output>
         <input type="range" id="nippleHeight" min="0.1" max="0.6" step="0.01" />
+      </label>
+      <label class="row col">Pasties / emoji / bar size <output id="coverSizeOut"></output>
+        <input type="range" id="coverSize" min="0.5" max="2" step="0.05" />
       </label>
       <button id="resetNipples" type="button">Reset</button>
     </fieldset>
@@ -72,6 +79,7 @@
     </fieldset>
 
     <p class="foot">Changes apply live. Turning it on/off for a camera that's already running takes effect immediately; a new camera is wrapped when Meet opens it.</p>
+    <script src="../shared/defaults.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

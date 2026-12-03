@@ -3,7 +3,7 @@
 // Web Store.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,7 +71,11 @@ async function main() {
     throw new Error(`Version mismatch: src/manifest.json ${manifest.version}, package.json ${own.version}`);
   }
 
-  await rm(dist, { recursive: true, force: true });
+  // Empty dist/ rather than deleting it: Chrome has this folder loaded as an
+  // unpacked extension, and removing the folder itself can leave the
+  // extension errored until it's reloaded.
+  await mkdir(dist, { recursive: true });
+  for (const entry of await readdir(dist)) await rm(path.join(dist, entry), { recursive: true, force: true });
   await cp(path.join(root, 'src'), dist, { recursive: true });
 
   const vendor = path.join(dist, 'vendor');

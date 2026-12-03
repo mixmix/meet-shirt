@@ -39,6 +39,7 @@
         "https://meet.google.com/*"
       ],
       "js": [
+        "shared/defaults.js",
         "content/bridge.js"
       ],
       "run_at": "document_start",

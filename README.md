@@ -44,15 +44,16 @@ The extension only asks for the `storage` permission and only runs on `https://m
 
 ## How it decides
 
-- **Shirtless or not:** compares the colour of your chest with your own cheeks. This holds up across skin tones and lighting. Covering kicks in fast and switches off slowly.
-- **Fit:** everything is placed relative to MediaPipe's shoulder landmarks. The neckline sits just below your chin, estimated from your nose and mouth. Popup sliders nudge position and fit (tight ↔ baggy).
-- **Nipples (pasties and censor bar):** a calibrated position from the popup, corrected for torso rotation, then refined by looking nearby for a spot redder and darker than the skin around it.
+- **When:** covers you all the time by default. Switch to "Only when I look shirtless" and it compares the colour of your chest with your own cheeks. This holds up across skin tones and lighting. Covering kicks in fast and switches off slowly.
+- **Fit:** everything is placed relative to MediaPipe's shoulder landmarks. The neckline sits just below your chin, estimated from your nose and mouth, and the shoulder line slopes from there to the top of each shoulder. Popup sliders nudge position and fit (tight ↔ baggy).
+- **Smoothing:** poses are filtered so small jitter is damped while fast movement still comes through, and the garment eases between poses on every frame. The Smoothing slider trades steadiness for responsiveness.
+- **Nipples (pasties and censor bar):** a calibrated position from the popup, corrected for torso rotation, then refined by looking nearby for a spot redder and darker than the skin around it. The search stays clear of the armpits, ignores deep shadow and needs both sides to roughly mirror each other. A slider sets the size of the pasties or bar.
 - **Fail-safe:** if tracking is lost while you're uncovered, everything below your shoulders is blurred until tracking comes back.
 
 ## Known limitations
 
 - A skin-coloured shirt can count as "shirtless", so you'd get a virtual shirt over your real one.
-- Overlays update about 12 times a second and can trail fast movement slightly.
+- Poses are detected about 12 times a second. With more smoothing, overlays trail fast movement a little more.
 - "Show hands/arms in front of the shirt" is experimental and off by default.
 - Turning the extension *on* mid-call needs the camera toggled off and on in Meet. Everything else applies live.
 

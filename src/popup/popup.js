@@ -1,19 +1,12 @@
-const DEFAULTS = {
-  enabled: true,
-  mode: 'shirt',
-  shirtColor: '#2f5d8a',
-  trigger: 'auto',
-  sensitivity: 50,
-  fallbackBlur: true,
-  debug: false
-};
+const DEFAULTS = globalThis.MEET_SHIRT_DEFAULTS;
 
 const $ = (id) => document.getElementById(id);
-const SLIDERS = ['nippleSpread', 'nippleHeight', 'necklineOffset', 'shirtShiftX', 'shirtFit'];
+const SLIDERS = ['nippleSpread', 'nippleHeight', 'coverSize', 'necklineOffset', 'shirtShiftX', 'shirtFit', 'smoothing'];
 
 function bind(settings) {
   $('enabled').checked = settings.enabled;
   $('shirtColor').value = settings.shirtColor;
+  $('emoji').value = settings.emoji;
   $('sensitivity').value = String(settings.sensitivity);
   $('fallbackBlur').checked = settings.fallbackBlur;
   $('debug').checked = settings.debug;
@@ -26,14 +19,65 @@ function bind(settings) {
   for (const el of document.querySelectorAll('input[name=trigger]')) el.checked = el.value === settings.trigger;
 }
 
-function save(patch) {
-  chrome.storage.sync.set(patch);
+// storage.sync allows 120 writes a minute, and a slider drag fires an input
+// event per step. So changes go straight to the Meet tab for live preview,
+// while writes to storage are merged and sent once input pauses.
+const SAVE_DELAY_MS = 500;
+let pending = {};
+let saveTimer = null;
+
+async function activeTabId() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tab && tab.id !== undefined ? tab.id : null;
 }
 
-chrome.storage.sync.get(DEFAULTS, (s) => bind({ ...DEFAULTS, ...s }));
+function preview(patch) {
+  activeTabId()
+    .then((id) => id !== null && chrome.tabs.sendMessage(id, { type: 'preview', patch }))
+    .catch(() => {}); // Not a Meet tab: nothing to preview.
+}
+
+function flush() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const patch = pending;
+  pending = {};
+  if (!Object.keys(patch).length) return;
+  chrome.storage.sync.set(patch).catch((err) => {
+    // Keep the values (newer edits win) and try again later.
+    pending = { ...patch, ...pending };
+    console.warn('Meet Shirt: saving settings failed, retrying', err);
+    saveTimer = setTimeout(flush, 10000);
+  });
+}
+
+function save(patch) {
+  Object.assign(pending, patch);
+  preview(patch);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, SAVE_DELAY_MS);
+}
+
+// The popup closes as soon as it loses focus: write what's left.
+window.addEventListener('pagehide', flush);
+
+chrome.storage.sync.get(DEFAULTS, (s) => bind(meetShirtCleanSettings(s)));
 
 $('enabled').addEventListener('change', (e) => save({ enabled: e.target.checked }));
 $('shirtColor').addEventListener('input', (e) => save({ shirtColor: e.target.value }));
+// Keep only the first character as the user sees it (an emoji can be several
+// code points, e.g. skin tones or flags). Typing one switches to emoji mode.
+const firstGrapheme = (text) => {
+  const seg = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  return seg ? (seg.segment(text)[Symbol.iterator]().next().value || {}).segment || '' : Array.from(text)[0] || '';
+};
+$('emoji').addEventListener('input', (e) => {
+  const one = firstGrapheme(e.target.value.trim());
+  if (!one) return;
+  e.target.value = one;
+  for (const el of document.querySelectorAll('input[name=mode]')) el.checked = el.value === 'emoji';
+  save({ emoji: one, mode: 'emoji' });
+});
 $('sensitivity').addEventListener('change', (e) => save({ sensitivity: Number(e.target.value) }));
 $('fallbackBlur').addEventListener('change', (e) => save({ fallbackBlur: e.target.checked }));
 $('debug').addEventListener('change', (e) => save({ debug: e.target.checked }));
@@ -53,8 +97,8 @@ function resetSliders(keys) {
   }
   save(patch);
 }
-$('resetNipples').addEventListener('click', () => resetSliders(['nippleSpread', 'nippleHeight']));
-$('resetFit').addEventListener('click', () => resetSliders(['necklineOffset', 'shirtShiftX', 'shirtFit']));
+$('resetNipples').addEventListener('click', () => resetSliders(['nippleSpread', 'nippleHeight', 'coverSize']));
+$('resetFit').addEventListener('click', () => resetSliders(['necklineOffset', 'shirtShiftX', 'shirtFit', 'smoothing']));
 for (const el of document.querySelectorAll('input[name=mode]')) {
   el.addEventListener('change', () => save({ mode: el.value }));
 }
@@ -77,9 +121,9 @@ const STATUS_TEXT = {
 async function refreshStatus() {
   const el = $('status');
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab || tab.id === undefined) return;
-    const status = await chrome.tabs.sendMessage(tab.id, { type: 'getStatus' });
+    const tabId = await activeTabId();
+    if (tabId === null) return;
+    const status = await chrome.tabs.sendMessage(tabId, { type: 'getStatus' });
     const [text, cls] = STATUS_TEXT[status.state] || [status.state, ''];
     const extra = typeof status.skin === 'number' ? ` (chest skin ${Math.round(status.skin * 100)}%)` : '';
     el.textContent = text + extra + (status.message ? ` ${status.message}` : '');

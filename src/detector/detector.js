@@ -130,43 +130,71 @@ function looksLikeSkin(Y, Cb, Cr) {
 // Centre-surround contrast ignores creases and the pec/arm edge, which are
 // only darker on one side. Keeps the estimate when nothing stands out (chest
 // hair, low light, a shirt).
+//
+// Armpits look a lot like that too (a dark fold with skin around it), so:
+// the search never goes past MAX_A from the centre, deep shadow is ignored,
+// the surrounding ring must be mostly evenly lit skin, spots far from the
+// estimate are penalised, and the two sides must roughly mirror each other.
+const MAX_A = 0.38;
+const SEARCH_A = 0.07;
+const SEARCH_B = 0.08;
+
 function findNipples(data, w, h, tf, base, cal) {
   const est = G.nipples(tf, cal);
   const r = Math.max(1, tf.W * 0.022);
   const ringDist = r * 3;
   const ringDirs = Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)]);
-  return est.map((e) => {
-    const fallback = { x: e.x / w, y: e.y / h, found: false };
-    if (!base) return fallback;
+  const found = est.map((e) => {
+    if (!base) return null;
     let best = null;
-    for (let db = -0.08; db <= 0.08; db += 0.02) {
-      for (let da = -0.1; da <= 0.1; da += 0.02) {
-        const p = tf.at(e.a + da, e.b + db);
+    for (let db = -SEARCH_B; db <= SEARCH_B + 1e-9; db += 0.02) {
+      for (let da = -SEARCH_A; da <= SEARCH_A + 1e-9; da += 0.0175) {
+        const a = e.a + da;
+        if (Math.abs(a) > MAX_A) continue;
+        const b = e.b + db;
+        const p = tf.at(a, b);
         if (p.x < r || p.y < r || p.x >= w - r || p.y >= h - r) continue;
         const s = sampleBlock(data, w, h, p.x, p.y, r);
         if (!s) continue;
         const [Y, Cb, Cr] = s;
         if (Cr - base.Cr < 2 || !looksLikeSkin(Y + 20, Cb, Cr)) continue;
+        if (Y < base.Y * 0.5) continue; // deep shadow: armpit, fold, edge
         let ringY = 0;
         let ringCr = 0;
         let minRed = Infinity;
         let n = 0;
+        let skinRing = 0;
         for (const [dx, dy] of ringDirs) {
           const q = sampleBlock(data, w, h, p.x + dx * ringDist, p.y + dy * ringDist, r);
           if (!q) continue;
           ringY += q[0];
           ringCr += q[2];
           minRed = Math.min(minRed, Cr - q[2]);
+          if (looksLikeSkin(q[0], q[1], q[2]) && q[0] > base.Y * 0.65 && q[0] < base.Y * 1.5) skinRing++;
           n++;
         }
-        if (n < 6) continue;
-        const score = Cr - ringCr / n + 0.2 * (ringY / n - Y) + 0.5 * Math.min(0, minRed);
-        if (!best || score > best.score) best = { score, x: p.x, y: p.y };
+        if (n < 6 || skinRing < 7) continue;
+        const off = Math.hypot(da / SEARCH_A, db / SEARCH_B);
+        const score = Cr - ringCr / n + 0.2 * (ringY / n - Y) + 0.5 * Math.min(0, minRed) - 2 * off;
+        if (!best || score > best.score) best = { score, x: p.x, y: p.y, a, b };
       }
     }
-    if (!best || best.score < 5) return fallback;
-    return { x: best.x / w, y: best.y / h, found: true };
+    return best && best.score >= 5 ? best : null;
   });
+
+  // Both sides found: they should sit at about the same height and the same
+  // distance from the centre (after the rotation shift). If not, keep the
+  // stronger one.
+  if (found[0] && found[1]) {
+    const shift = est[0].a + est[1].a; // twice the turn shift
+    const asym = Math.abs(found[0].a + found[1].a - shift);
+    if (Math.abs(found[0].b - found[1].b) > 0.1 || asym > 0.12) {
+      found[found[0].score >= found[1].score ? 1 : 0] = null;
+    }
+  }
+  return est.map((e, i) =>
+    found[i] ? { x: found[i].x / w, y: found[i].y / h, found: true } : { x: e.x / w, y: e.y / h, found: false }
+  );
 }
 
 // Fraction of the chest region whose colour matches the person's own face.

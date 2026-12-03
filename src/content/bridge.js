@@ -1,21 +1,7 @@
 // Isolated-world helper: relays settings from chrome.storage to the page
 // script and hosts the detector iframe.
 (() => {
-  const DEFAULTS = {
-    enabled: true,
-    mode: 'shirt',
-    shirtColor: '#2f5d8a',
-    trigger: 'auto',
-    sensitivity: 50,
-    fallbackBlur: true,
-    showArms: false,
-    necklineOffset: 0,
-    shirtShiftX: 0,
-    shirtFit: 1,
-    nippleSpread: 0.41,
-    nippleHeight: 0.25,
-    debug: false
-  };
+  const DEFAULTS = globalThis.MEET_SHIRT_DEFAULTS;
   const IFRAME_ID = 'meet-shirt-detector-frame';
   const EXT_ORIGIN = new URL(chrome.runtime.getURL('')).origin;
 
@@ -44,13 +30,15 @@
   }
 
   chrome.storage.sync.get(DEFAULTS, (stored) => {
-    settings = { ...DEFAULTS, ...stored };
+    settings = meetShirtCleanSettings(stored);
     sendSettings();
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'sync') return;
-    for (const [k, v] of Object.entries(changes)) settings[k] = v.newValue;
+    const next = { ...settings };
+    for (const [k, v] of Object.entries(changes)) next[k] = v.newValue;
+    settings = meetShirtCleanSettings(next);
     sendSettings();
   });
 
@@ -67,7 +55,14 @@
   });
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg && msg.type === 'getStatus') sendResponse(lastStatus);
+    if (!msg) return;
+    if (msg.type === 'getStatus') sendResponse(lastStatus);
+    // Live preview from the popup while a slider is dragged; the popup saves
+    // to storage separately, at a rate storage.sync allows.
+    if (msg.type === 'preview' && msg.patch && typeof msg.patch === 'object') {
+      settings = meetShirtCleanSettings({ ...settings, ...msg.patch });
+      sendSettings();
+    }
   });
 
   const start = () => {

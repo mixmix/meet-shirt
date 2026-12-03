@@ -12,23 +12,17 @@
     typeof VideoFrame === 'function' &&
     typeof OffscreenCanvas === 'function';
 
-  let settings = {
-    enabled: true,
-    mode: 'shirt',
-    shirtColor: '#2f5d8a',
-    trigger: 'auto',
-    sensitivity: 50,
-    fallbackBlur: true,
-    showArms: false,
-    necklineOffset: 0,
-    shirtShiftX: 0,
-    shirtFit: 1,
-    nippleSpread: 0.41,
-    nippleHeight: 0.25,
-    debug: false
-  };
+  // Everything comes from the bridge, which reads storage. Until its first
+  // message arrives, frames pass through untouched. (shared/defaults.js is
+  // loaded only in the bridge's world: Chrome injects a file once per page,
+  // so listing it for both worlds leaves one of them without it.)
+  let settings = { enabled: false };
   let detector = null;
   let detectorError = null;
+  // The detector window that has said it's ready. A freshly (re)created
+  // iframe is briefly about:blank with Meet's origin, and posting to it then
+  // throws, so frames only go to a window that has announced itself.
+  let readyWin = null;
   const pending = new Map();
   let nextId = 1;
 
@@ -54,15 +48,31 @@
     }
     if (msg.source !== 'meet-shirt-detector' || !detector || event.origin !== detector.origin) return;
     if (event.source !== detectorWindow()) return;
+    if (msg.type === 'result' && msg.error) reportError('detector failed on a frame', msg.error);
+    if (msg.type === 'ready') readyWin = event.source;
     if (msg.type === 'error') {
       detectorError = msg.message;
     } else if (msg.type === 'result') {
       const cb = pending.get(msg.id);
       pending.delete(msg.id);
-      if (cb) cb(msg);
+      try {
+        if (cb) cb(msg);
+      } catch (err) {
+        reportError('handling a detection failed', err);
+      }
     }
   });
   window.postMessage({ source: 'meet-shirt-page', type: 'hello' }, location.origin);
+
+  // Logs each distinct failure once, as an error so it shows in the console's
+  // default view.
+  const reported = new Set();
+  function reportError(what, err) {
+    const key = `${what}: ${err && err.message}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    console.error(`[meet-shirt] ${what}`, err);
+  }
 
   let lastStatusAt = 0;
   let lastStatusKey = '';
@@ -83,26 +93,77 @@
       sentAt: -Infinity,
       lms: null,
       lmsAt: -Infinity,
+      filt: null,
+      view: null,
+      viewAt: 0,
       nip: [null, null],
       skin: null,
       covered: false,
       detectorReady: false,
       canvas: null,
-      ctx: null
+      ctx: null,
+      size: null
     };
   }
 
-  function smooth(prev, next) {
-    if (!prev) return next;
-    return next.map((p, i) => {
-      const q = prev[i];
-      // Light smoothing: enough to stop jitter, not enough to lag behind motion.
+  // Two stages of smoothing, both set by the `smoothing` slider (0 = raw,
+  // 1 = steadiest):
+  // 1. Each detection goes through a One Euro filter: small movements
+  //    (landmark jitter) are damped hard, fast movements pass with little lag.
+  // 2. Every video frame, the drawn pose eases toward the filtered one, so the
+  //    garment glides between detections (~12 a second) instead of stepping.
+  const smoothAmt = () => Math.max(0, Math.min(1, settings.smoothing ?? 0.5));
+
+  function oneEuro(filt, lms, now) {
+    const s = smoothAmt();
+    const minCutoff = 4 * Math.pow(0.06, s); // Hz: 4 at 0, ~1 at 0.5, 0.24 at 1
+    const beta = 12;
+    const dCutoff = 1;
+    const alpha = (cutoff, dt) => 1 - Math.exp(-2 * Math.PI * cutoff * dt);
+    if (!filt) {
+      return { at: now, pts: lms.map((l) => ({ ...l, dx: 0, dy: 0 })) };
+    }
+    const dt = Math.max(0.001, (now - filt.at) / 1000);
+    const pts = lms.map((l, i) => {
+      const q = filt.pts[i];
+      const ad = alpha(dCutoff, dt);
+      const dx = q.dx + ad * ((l.x - q.x) / dt - q.dx);
+      const dy = q.dy + ad * ((l.y - q.y) / dt - q.dy);
+      const a = alpha(minCutoff + beta * Math.hypot(dx, dy), dt);
       return {
-        x: q.x * 0.35 + p.x * 0.65,
-        y: q.y * 0.35 + p.y * 0.65,
-        z: (q.z ?? 0) * 0.6 + (p.z ?? 0) * 0.4,
-        visibility: p.visibility,
-        presence: p.presence
+        x: q.x + a * (l.x - q.x),
+        y: q.y + a * (l.y - q.y),
+        z: q.z + alpha(minCutoff, dt) * ((l.z ?? 0) - q.z),
+        dx,
+        dy,
+        visibility: l.visibility,
+        presence: l.presence
+      };
+    });
+    return { at: now, pts };
+  }
+
+  // Moves the drawn pose toward the latest filtered pose; call once per frame.
+  function updateView(state, now) {
+    if (!state.lms) return;
+    const target = state.lms;
+    if (!state.view || state.view.length !== target.length) {
+      state.view = target.map((l) => ({ ...l }));
+      state.viewAt = now;
+      return;
+    }
+    const tau = 0.02 + smoothAmt() * 0.1; // seconds
+    const dt = Math.max(0, (now - state.viewAt) / 1000);
+    state.viewAt = now;
+    const k = 1 - Math.exp(-dt / tau);
+    state.view = state.view.map((v, i) => {
+      const t = target[i];
+      return {
+        x: v.x + (t.x - v.x) * k,
+        y: v.y + (t.y - v.y) * k,
+        z: v.z + (t.z - v.z) * k,
+        visibility: t.visibility,
+        presence: t.presence
       };
     });
   }
@@ -113,29 +174,25 @@
     state.detectorReady = true;
     if (!res.landmarks) return;
     const now = performance.now();
-    const prevLms = state.lms;
-    state.lms = smooth(state.lms, res.landmarks);
+    state.filt = oneEuro(state.filt, res.landmarks, now);
+    state.lms = state.filt.pts;
     state.lmsAt = now;
-    if (res.nipples) {
-      // Detected spots are stored relative to the shoulder midpoint so they
-      // ride along with the body between detections.
-      const mid = (l) => ({ x: (l[11].x + l[12].x) / 2, y: (l[11].y + l[12].y) / 2 });
-      const m = mid(state.lms);
-      const pm = prevLms ? mid(prevLms) : m;
+    // Detected spots are kept in body coordinates (taken from the pose they
+    // were found in), so they ride along with the smoothed pose between
+    // detections. `null` means "use the calibrated estimate".
+    const tfD = res.nipples && state.size ? G.torsoFrame(res.landmarks, state.size.w, state.size.h) : null;
+    if (tfD) {
+      const { w, h } = state.size;
+      const k = 0.25 + 0.5 * smoothAmt(); // weight kept from the previous spot
       state.nip = res.nipples.map((n, i) => {
         const prev = state.nip[i];
-        if (!n.found) {
-          if (prev && prev.found && now - prev.at < 1200) {
-            return { ...prev, x: prev.x + m.x - pm.x, y: prev.y + m.y - pm.y };
-          }
-          return { x: n.x, y: n.y, found: false, at: now };
-        }
-        if (prev && prev.found) {
-          const px = prev.x + m.x - pm.x;
-          const py = prev.y + m.y - pm.y;
-          return { x: px * 0.4 + n.x * 0.6, y: py * 0.4 + n.y * 0.6, found: true, at: now };
-        }
-        return { x: n.x, y: n.y, found: true, at: now };
+        if (!n.found) return prev && now - prev.at < 1200 ? prev : null;
+        const dx = n.x * w - tfD.mid.x;
+        const dy = n.y * h - tfD.mid.y;
+        const a = (dx * tfD.u.x + dy * tfD.u.y) / tfD.W;
+        const b = (dx * tfD.d.x + dy * tfD.d.y) / tfD.W;
+        if (!prev) return { a, b, at: now };
+        return { a: prev.a * k + a * (1 - k), b: prev.b * k + b * (1 - k), at: now };
       });
     }
     if (typeof res.skin === 'number') {
@@ -154,7 +211,7 @@
     if (state.inFlight && now - state.sentAt < 1500) return;
     if (now - state.sentAt < DETECT_INTERVAL_MS) return;
     const win = detectorWindow();
-    if (!win) return;
+    if (!win || win !== readyWin) return;
     state.inFlight = true;
     state.sentAt = now;
     const w = frame.displayWidth;
@@ -171,11 +228,19 @@
         const id = nextId++;
         pending.set(id, (res) => handleResult(state, res));
         if (pending.size > 20) pending.delete(pending.keys().next().value);
-        win.postMessage(
-          { source: 'meet-shirt-page', type: 'frame', id, bitmap, sensitivity: settings.sensitivity, cal: cal() },
-          detector.origin,
-          [bitmap]
-        );
+        try {
+          win.postMessage(
+            { source: 'meet-shirt-page', type: 'frame', id, bitmap, sensitivity: settings.sensitivity, cal: cal() },
+            detector.origin,
+            [bitmap]
+          );
+        } catch (err) {
+          // The detector frame was swapped out mid-flight; a new one
+          // announces itself when ready.
+          bitmap.close();
+          pending.delete(id);
+          state.inFlight = false;
+        }
       })
       .catch(() => {
         copy.close();
@@ -217,6 +282,12 @@
   // ['C', c1a, c1b, c2a, c2b, a, b].
   function bodyPath(ctx, tf, cmds, open) {
     ctx.beginPath();
+    addBodyPath(ctx, tf, cmds);
+    if (!open) ctx.closePath();
+  }
+
+  // Appends `cmds` to the current path without starting a new one.
+  function addBodyPath(ctx, tf, cmds) {
     for (const [op, ...n] of cmds) {
       if (op === 'M' || op === 'L') {
         const p = place(tf, n[0], n[1]);
@@ -233,7 +304,6 @@
         ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, p.x, p.y);
       }
     }
-    if (!open) ctx.closePath();
   }
 
   function fillBody(ctx, tf, cmds, fill, outline) {
@@ -253,19 +323,39 @@
   // user's manual nudge.
   const neckOf = (tf) => tf.neckB + (settings.necklineOffset || 0);
 
-  // Torso whose shoulder line slopes down from the neck base to the outer
-  // shoulder.
+  // Shoulder line for one side (+1 or -1), in body coordinates. It follows
+  // the slope of the trapezius from the side of the neck down to the top of
+  // the shoulder (just above and outside MediaPipe's shoulder joint, which sits
+  // inside the arm), then rounds over the deltoid to the side of the body.
+  // `rev` gives the same edge traced from the outside in, ending at the neck.
+  const acromionB = (n) => Math.max(n + 0.03, -0.1); // top of the shoulder
+
+  function shoulderEdge(n, neckA, side, rev) {
+    const acB = acromionB(n);
+    const s = side;
+    const N = [neckA * s, n];
+    const c = [0.4 * s, n + (acB - n) * 0.45 - 0.015];
+    const A = [0.56 * s, acB];
+    const k1 = [0.65 * s, acB + 0.01];
+    const k2 = [0.69 * s, 0.04];
+    const D = [0.68 * s, 0.16];
+    if (!rev) return [['Q', ...c, ...A], ['C', ...k1, ...k2, ...D]];
+    return [['L', ...D], ['C', ...k2, ...k1, ...A], ['Q', ...c, ...N]];
+  }
+
+  // Torso from the neck base `n` (neck opening `neckA` wide each side); the
+  // `collar` command closes the neck opening from the left side back to the
+  // right.
   function torsoCmds(tf, n, neckA, collar) {
     const hem = hemOf(tf);
     return [
       ['M', neckA, n],
-      ['Q', 0.45, n - 0.04, 0.7, n + 0.12],
-      ['L', 0.6, 0.55],
+      ...shoulderEdge(n, neckA, 1),
+      ['L', 0.62, 0.55],
       ['L', 0.6, hem],
       ['L', -0.6, hem],
-      ['L', -0.6, 0.55],
-      ['L', -0.7, n + 0.12],
-      ['Q', -0.45, n - 0.04, -neckA, n],
+      ['L', -0.62, 0.55],
+      ...shoulderEdge(n, neckA, -1, true),
       collar
     ];
   }
@@ -285,55 +375,99 @@
     return [start, sh, el, { x: el.x + (wr.x - el.x) * 0.88, y: el.y + (wr.y - el.y) * 0.88 }];
   }
 
-  // `forearmsOnly` redraws just elbow->wrist, on top of revealed arms.
+  // Sleeves, drawn under the body. The upper sleeve is one shape: its top
+  // edge carries on from the garment's shoulder curve, rounds over the
+  // shoulder and runs down the outside of the arm; its bottom edge starts
+  // inside the body (the armpit seam is hidden under the torso) and runs
+  // down the inside of the arm. Long sleeves add a tapered forearm piece
+  // with a disc at the elbow, so there's no notch whichever way the arm
+  // bends. `forearmsOnly` redraws just elbow->cuff, on top of revealed arms.
   function drawSleeves(ctx, tf, lms, w, h, color, long, reach, forearmsOnly) {
-    ctx.save();
-    // Keep sleeves below the garment's shoulder line so their rounded tops
-    // don't poke up past it.
+    const fit = settings.shirtFit || 1;
     const n = neckOf(tf);
-    bodyPath(ctx, tf, [
-      ['M', -3, n + 0.6],
-      ['L', -0.7, n + 0.12],
-      ['Q', -0.45, n - 0.04, -0.19, n],
-      ['L', 0.19, n],
-      ['Q', 0.45, n - 0.04, 0.7, n + 0.12],
-      ['L', 3, n + 0.6],
-      ['L', 3, 20],
-      ['L', -3, 20]
-    ]);
-    ctx.clip();
-    ctx.strokeStyle = color;
+    const acB = acromionB(n);
+    const hwShoulder = tf.W * 0.21 * fit;
+    const hwElbow = tf.W * (long ? 0.15 : 0.19) * fit;
+    const hwCuff = tf.W * 0.14 * fit;
+    ctx.save();
     ctx.fillStyle = color;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'butt';
     for (const side of [1, -1]) {
       const pts = sleevePath(tf, lms, w, h, side, long, reach);
-      for (let i = forearmsOnly ? 2 : 0; i < pts.length - 1; i++) {
-        ctx.lineWidth = tf.W * (i < 2 ? 0.42 : 0.3) * (settings.shirtFit || 1);
+      const sh = pts[1];
+      const end = pts[2]; // elbow (long) or where the short sleeve stops
+      const len = Math.hypot(end.x - sh.x, end.y - sh.y);
+      if (len < 1) continue;
+      const vx = (end.x - sh.x) / len;
+      const vy = (end.y - sh.y) / len;
+      // Normal pointing away from the body and up: outward for a hanging arm,
+      // up for a raised one.
+      let nx = -vy;
+      let ny = vx;
+      const ox = tf.u.x * side - tf.d.x;
+      const oy = tf.u.y * side - tf.d.y;
+      if (nx * ox + ny * oy < 0) [nx, ny] = [-nx, -ny];
+      if (!forearmsOnly) {
+        // The more the arm is lifted, the closer to the neck the sleeve's top
+        // edge leaves the shoulder, and the less it rounds over the deltoid
+        // (which would otherwise make a hook).
+        const vb = vx * tf.d.x + vy * tf.d.y; // 1 hanging, 0 level, <0 raised
+        const lift = Math.max(0, Math.min(1, 0.5 - vb));
+        const ta = 0.6 - 0.18 * lift;
+        const tb = ta >= 0.56 ? acB + (ta - 0.56) * 1.0 : n + (acB - n) * ((ta - 0.19) / (0.56 - 0.19));
+        const top = place(tf, ta * side, tb + 0.02);
+        const bulge = { x: sh.x + nx * hwShoulder, y: sh.y + ny * hwShoulder };
+        const outMid = { x: (bulge.x + end.x + nx * hwElbow) / 2, y: (bulge.y + end.y + ny * hwElbow) / 2 };
+        const round = {
+          x: bulge.x + (((top.x + outMid.x) / 2) - bulge.x) * lift,
+          y: bulge.y + (((top.y + outMid.y) / 2) - bulge.y) * lift
+        };
+        const outEnd = { x: end.x + nx * hwElbow, y: end.y + ny * hwElbow };
+        const inEnd = { x: end.x - nx * hwElbow, y: end.y - ny * hwElbow };
+        const armpit = { x: sh.x - nx * hwShoulder, y: sh.y - ny * hwShoulder };
+        const inside = place(tf, 0.3 * side, 0.2);
         ctx.beginPath();
-        ctx.moveTo(pts[i].x, pts[i].y);
-        ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
-        ctx.stroke();
-        if (i > 0 && i < pts.length - 2 && !forearmsOnly) {
-          ctx.beginPath();
-          ctx.arc(pts[i + 1].x, pts[i + 1].y, ctx.lineWidth / 2, 0, Math.PI * 2);
+        ctx.moveTo(inside.x, inside.y);
+        ctx.lineTo(top.x, top.y);
+        ctx.quadraticCurveTo(round.x, round.y, (round.x + outEnd.x) / 2, (round.y + outEnd.y) / 2);
+        ctx.lineTo(outEnd.x, outEnd.y);
+        ctx.lineTo(inEnd.x, inEnd.y);
+        ctx.lineTo(armpit.x, armpit.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (long && pts.length > 3) {
+        const cuff = pts[3];
+        const fl = Math.hypot(cuff.x - end.x, cuff.y - end.y);
+        if (fl >= 1) {
+          const fx = -(cuff.y - end.y) / fl;
+          const fy = (cuff.x - end.x) / fl;
+          poly(ctx, [
+            { x: end.x + fx * hwElbow, y: end.y + fy * hwElbow },
+            { x: cuff.x + fx * hwCuff, y: cuff.y + fy * hwCuff },
+            { x: cuff.x - fx * hwCuff, y: cuff.y - fy * hwCuff },
+            { x: end.x - fx * hwElbow, y: end.y - fy * hwElbow }
+          ]);
           ctx.fill();
         }
+        ctx.beginPath();
+        ctx.arc(end.x, end.y, hwElbow, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
     ctx.restore();
   }
 
-  // Pointed shirt collar: starts at the side of the neck, hangs down to a
-  // point, and meets its twin just below the throat. A flat drop
+  // Pointed shirt collar seen from the front: each wing runs from the side
+  // of the neck down to where it meets its twin just below the throat, so the
+  // opening is a shallow V and no band shows behind the neck. A flat drop
   // shadow underneath gives it some depth without gradients.
   function drawCollarPoints(ctx, tf, n, fill, line, shadow) {
     for (const s of [1, -1]) {
       const wing = (dy) => [
         ['M', 0.015 * s, n + 0.12 + dy],
-        ['L', 0.17 * s, n - 0.03 + dy],
-        ['Q', 0.215 * s, n + 0.08 + dy, 0.15 * s, n + 0.29 + dy],
-        ['Q', 0.07 * s, n + 0.19 + dy, 0.015 * s, n + 0.12 + dy]
+        ['L', 0.17 * s, n + dy],
+        ['Q', 0.215 * s, n + 0.1 + dy, 0.15 * s, n + 0.3 + dy],
+        ['Q', 0.07 * s, n + 0.2 + dy, 0.015 * s, n + 0.12 + dy]
       ];
       fillBody(ctx, tf, wing(0.03), shadow);
       fillBody(ctx, tf, wing(0), fill, line);
@@ -413,7 +547,7 @@
         const hem = hemOf(tf);
         const line = shade(color, -0.18);
         const top = n + 0.14;
-        fillBody(ctx, tf, torsoCmds(tf, n - 0.03, 0.17, ['Q', 0, top, 0.17, n - 0.03]), color);
+        fillBody(ctx, tf, torsoCmds(tf, n, 0.17, ['L', 0, n + 0.12]), color);
         bodyPath(ctx, tf, [['M', -0.035, top], ['L', 0.035, top], ['L', 0.035, hem], ['L', -0.035, hem]]);
         ctx.strokeStyle = line;
         ctx.lineWidth = Math.max(1, tf.W * 0.008);
@@ -434,29 +568,24 @@
         const n = neckOf(tf);
         const hem = hemOf(tf);
         const vBottom = Math.max(0.75, n + 0.9);
-        const top = n + 0.12;
         // White shirt and tie underneath; the jacket goes over them with a V
         // opening.
-        fillBody(ctx, tf, [['M', -0.25, n - 0.02], ['L', 0.25, n - 0.02], ['L', 0, vBottom + 0.05]], SHIRT_WHITE);
         fillBody(
           ctx,
           tf,
-          [['M', -0.035, top + 0.07], ['L', 0.035, top + 0.07], ['L', 0.08, vBottom - 0.12], ['L', 0, vBottom - 0.02], ['L', -0.08, vBottom - 0.12]],
+          [['M', -0.25, n + 0.01], ['L', -0.17, n], ['L', 0, n + 0.12], ['L', 0.17, n], ['L', 0.25, n + 0.01], ['L', 0, vBottom + 0.05]],
+          SHIRT_WHITE
+        );
+        fillBody(
+          ctx,
+          tf,
+          [['M', -0.035, n + 0.19], ['L', 0.035, n + 0.19], ['L', 0.08, vBottom - 0.12], ['L', 0, vBottom - 0.02], ['L', -0.08, vBottom - 0.12]],
           TIE
         );
-        fillBody(ctx, tf, [['M', -0.055, top - 0.04], ['L', 0.055, top - 0.04], ['L', 0.035, top + 0.08], ['L', -0.035, top + 0.08]], shade(TIE, -0.06));
+        // Knot top sits just under the point of the collar V.
+        fillBody(ctx, tf, [['M', -0.055, n + 0.11], ['L', 0.055, n + 0.11], ['L', 0.035, n + 0.21], ['L', -0.035, n + 0.21]], shade(TIE, -0.06));
         drawCollarPoints(ctx, tf, n, SHIRT_WHITE, 'rgb(190,190,186)', 'rgb(205,205,200)');
-        const jacket = [
-          ['M', 0.24, n + 0.01],
-          ['Q', 0.45, n - 0.04, 0.7, n + 0.12],
-          ['L', 0.6, 0.55],
-          ['L', 0.6, hem],
-          ['L', -0.6, hem],
-          ['L', -0.6, 0.55],
-          ['L', -0.7, n + 0.12],
-          ['Q', -0.45, n - 0.04, -0.24, n + 0.01],
-          ['L', 0, vBottom]
-        ];
+        const jacket = torsoCmds(tf, n + 0.01, 0.24, ['L', 0, vBottom]);
         fillBody(ctx, tf, jacket, color);
         for (const s of [1, -1]) {
           fillBody(
@@ -528,13 +657,13 @@
     const color = settings.shirtColor;
     // Sleeves go under the body so they never hide collars or lapels.
     ctx.save();
-    style.sleeves(ctx, tf, state.lms, w, h, color);
+    style.sleeves(ctx, tf, state.view, w, h, color);
     ctx.restore();
     ctx.save();
     style.body(ctx, tf, color);
     ctx.restore();
 
-    const caps = settings.showArms ? armCapsules(tf, state.lms, w, h) : [];
+    const caps = settings.showArms ? armCapsules(tf, state.view, w, h) : [];
     if (!caps.length) return;
 
     // Experimental: paint arm shapes into a mask, keep only camera pixels
@@ -564,7 +693,7 @@
     // nipples themselves covered even where an arm was just detected.
     ctx.save();
     ctx.beginPath();
-    for (const p of nipplePoints(tf, state.nip, w, h)) {
+    for (const p of nipplePoints(tf, state.nip)) {
       ctx.moveTo(p.x + tf.W * 0.11, p.y);
       ctx.arc(p.x, p.y, tf.W * 0.11, 0, Math.PI * 2);
     }
@@ -574,7 +703,7 @@
 
     // Long sleeves sit on the forearm, in front of the body.
     ctx.save();
-    style.forearms(ctx, tf, state.lms, w, h, color);
+    style.forearms(ctx, tf, state.view, w, h, color);
     ctx.restore();
   }
 
@@ -596,21 +725,38 @@
     ctx.closePath();
   }
 
-  function nipplePoints(tf, nip, w, h) {
+  function nipplePoints(tf, nip) {
     const est = G.nipples(tf, cal());
     return est.map((e, i) => {
       const n = nip[i];
-      return n ? { x: n.x * w, y: n.y * h, found: n.found } : { ...e, found: false };
+      return n ? { ...tf.at(n.a, n.b), found: true } : { ...e, found: false };
     });
+  }
+
+  // Any emoji, centred on the nipple and turned with the torso.
+  function emojiPath(ctx, r, emoji) {
+    ctx.font = `${Math.round(r * 2)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(emoji, 0, r * 0.08);
   }
 
   function drawPasties(ctx, tf, pts, shape, color) {
     const angle = Math.atan2(-tf.u.y, -tf.u.x);
+    const size = settings.coverSize || 1;
     for (const p of pts) {
-      const r = tf.W * (p.found ? 0.16 : 0.19);
+      const r = tf.W * (p.found ? 0.16 : 0.19) * size;
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(angle);
+      if (shape === 'emoji') {
+        // Upright relative to the body (the shoulder line's direction depends
+        // on whether the camera is mirrored, so use "up the torso" instead).
+        ctx.rotate(-angle + Math.atan2(tf.d.y, tf.d.x) - Math.PI / 2);
+        emojiPath(ctx, r * 1.25, settings.emoji || '🥩');
+        ctx.restore();
+        continue;
+      }
       if (shape === 'stars') starPath(ctx, r * 1.25);
       else heartPath(ctx, r * 1.1);
       ctx.fillStyle = color;
@@ -629,21 +775,22 @@
     ctx.save();
     ctx.translate((a.x + b.x) / 2, (a.y + b.y) / 2);
     ctx.rotate(angle);
-    const len = Math.hypot(a.x - b.x, a.y - b.y) + tf.W * (sure ? 0.4 : 0.55);
-    const thick = tf.W * (sure ? 0.3 : 0.4);
+    const size = settings.coverSize || 1;
+    const len = Math.hypot(a.x - b.x, a.y - b.y) + tf.W * (sure ? 0.4 : 0.55) * size;
+    const thick = tf.W * (sure ? 0.3 : 0.4) * size;
     ctx.fillStyle = '#000';
     ctx.fillRect(-len / 2, -thick / 2, len, thick);
     ctx.restore();
   }
 
   function drawCover(ctx, frame, state, w, h) {
-    const tf = G.torsoFrame(state.lms, w, h);
+    const tf = G.torsoFrame(state.view, w, h);
     if (!tf) return false;
     if (GARMENTS.has(settings.mode)) {
       drawGarment(ctx, frame, tf, state, w, h);
       return true;
     }
-    const pts = nipplePoints(tf, state.nip, w, h);
+    const pts = nipplePoints(tf, state.nip);
     if (settings.mode === 'bar') drawBar(ctx, tf, pts);
     else drawPasties(ctx, tf, pts, settings.mode, settings.shirtColor);
     return true;
@@ -666,16 +813,16 @@
 
   function drawDebug(ctx, state, w, h, label) {
     ctx.save();
-    if (state.lms) {
+    if (state.view) {
       ctx.fillStyle = '#0f0';
-      for (const l of state.lms) ctx.fillRect(l.x * w - 2, l.y * h - 2, 4, 4);
-      const tf = G.torsoFrame(state.lms, w, h);
+      for (const l of state.view) ctx.fillRect(l.x * w - 2, l.y * h - 2, 4, 4);
+      const tf = G.torsoFrame(state.view, w, h);
       if (tf) {
         ctx.strokeStyle = '#ff0';
         ctx.lineWidth = 2;
         poly(ctx, [tf.at(-0.36, 0.05), tf.at(0.36, 0.05), tf.at(0.36, 0.65), tf.at(-0.36, 0.65)]);
         ctx.stroke();
-        for (const p of nipplePoints(tf, state.nip, w, h)) {
+        for (const p of nipplePoints(tf, state.nip)) {
           ctx.fillStyle = p.found ? '#f0f' : '#0ff';
           ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
         }
@@ -697,8 +844,13 @@
       return frame;
     }
     const now = performance.now();
+    if (!state.size || state.size.w !== frame.displayWidth || state.size.h !== frame.displayHeight) {
+      state.size = { w: frame.displayWidth, h: frame.displayHeight };
+      state.nip = [null, null];
+    }
     maybeDetect(frame, state, now);
 
+    updateView(state, now);
     const poseFresh = state.lms !== null && now - state.lmsAt < POSE_STALE_MS;
     const wantCover = settings.trigger === 'always' || state.covered;
     const cover = poseFresh && wantCover;
@@ -749,7 +901,7 @@
         try {
           out = processFrame(frame, state);
         } catch (err) {
-          console.warn('[meet-shirt] frame processing failed; passing frame through', err);
+          reportError('frame processing failed; passing frame through', err);
         }
         controller.enqueue(out);
       }

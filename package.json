@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build": "rm -rf build && node scripts/build.mjs",
     "package": "node scripts/build.mjs --zip"
   },
   "dependencies": {
