@@ -4,6 +4,19 @@
 import { PoseLandmarker } from '../vendor/vision_bundle.mjs';
 
 const G = globalThis.__meetShirtGeometry;
+
+// MediaPipe's WASM prints C++ glog lines ("W1203 01:36:46.238 file.cc:12] ...")
+// for routine, harmless conditions. Drop those; keep everything else.
+const GLOG = /^[IWE]\d{4} \d{2}:\d{2}:\d{2}\.\d+\s+\d+ \S+:\d+\]/;
+const GLOG_NOISE = /OpenGL error checking is disabled|NORM_RECT without IMAGE_DIMENSIONS|GL version:|Graph successfully started/;
+for (const level of ['log', 'info', 'warn', 'error']) {
+  const orig = console[level].bind(console);
+  console[level] = (...args) => {
+    const first = typeof args[0] === 'string' ? args[0] : '';
+    if ((GLOG.test(first) && level !== 'error') || GLOG_NOISE.test(first)) return;
+    orig(...args);
+  };
+}
 const PARENT_ORIGIN = 'https://meet.google.com';
 
 let landmarker = null;
@@ -117,8 +130,8 @@ function looksLikeSkin(Y, Cb, Cr) {
 // Centre-surround contrast ignores creases and the pec/arm edge, which are
 // only darker on one side. Keeps the estimate when nothing stands out (chest
 // hair, low light, a shirt).
-function findNipples(data, w, h, tf, base) {
-  const est = G.nipples(tf);
+function findNipples(data, w, h, tf, base, cal) {
+  const est = G.nipples(tf, cal);
   const r = Math.max(1, tf.W * 0.022);
   const ringDist = r * 3;
   const ringDirs = Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)]);
@@ -158,7 +171,7 @@ function findNipples(data, w, h, tf, base) {
 
 // Fraction of the chest region whose colour matches the person's own face.
 // Returns null when too little of the chest is in view to decide.
-function chestSkinFraction(data, w, h, landmarks, sensitivity) {
+function chestSkinFraction(data, w, h, landmarks, sensitivity, cal) {
   const tf = G.torsoFrame(landmarks, w, h);
   if (!tf) return { skin: null, face: false, nipples: null };
   const ref = faceReference(data, w, h, landmarks);
@@ -172,7 +185,7 @@ function chestSkinFraction(data, w, h, landmarks, sensitivity) {
   const cols = 14;
   const rows = 12;
   for (let j = 0; j < rows; j++) {
-    const b = 0.2 + (j / (rows - 1)) * 0.6;
+    const b = 0.05 + (j / (rows - 1)) * 0.6;
     for (let i = 0; i < cols; i++) {
       const a = -0.36 + (i / (cols - 1)) * 0.72;
       const p = tf.at(a, b);
@@ -192,12 +205,12 @@ function chestSkinFraction(data, w, h, landmarks, sensitivity) {
     }
   }
   const base = skinY.length >= 10 ? { Y: median(skinY), Cr: median(skinCr) } : null;
-  const nipples = findNipples(data, w, h, tf, base);
-  if (inFrame < cols * rows * 0.2) return { skin: null, face: !!ref, nipples };
+  const nipples = findNipples(data, w, h, tf, base, cal);
+  if (inFrame < 15) return { skin: null, face: !!ref, nipples };
   return { skin: matches / inFrame, face: !!ref, nipples };
 }
 
-function analyze(bitmap, sensitivity) {
+function analyze(bitmap, sensitivity, cal) {
   const w = bitmap.width;
   const h = bitmap.height;
   const ts = Math.max(performance.now(), lastTs + 1);
@@ -212,9 +225,9 @@ function analyze(bitmap, sensitivity) {
   }
   ctx.drawImage(bitmap, 0, 0);
   const data = ctx.getImageData(0, 0, w, h).data;
-  const { skin, face, nipples } = chestSkinFraction(data, w, h, lms, sensitivity);
+  const { skin, face, nipples } = chestSkinFraction(data, w, h, lms, sensitivity, cal);
   return {
-    landmarks: lms.map((l) => ({ x: l.x, y: l.y, z: l.z ?? 0, visibility: l.visibility ?? 1 })),
+    landmarks: lms.map((l) => ({ x: l.x, y: l.y, z: l.z ?? 0, visibility: l.visibility ?? 1, presence: l.presence ?? 1 })),
     skin,
     face,
     nipples
@@ -231,7 +244,7 @@ window.addEventListener('message', (event) => {
       reply({ type: 'result', id: msg.id, landmarks: null, skin: null, face: false, notReady: true });
       return;
     }
-    reply({ type: 'result', id: msg.id, ...analyze(bitmap, msg.sensitivity ?? 50) });
+    reply({ type: 'result', id: msg.id, ...analyze(bitmap, msg.sensitivity ?? 50, msg.cal) });
   } catch (err) {
     reply({ type: 'result', id: msg.id, landmarks: null, skin: null, face: false, error: String(err) });
   } finally {

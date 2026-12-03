@@ -9,6 +9,7 @@ const DEFAULTS = {
 };
 
 const $ = (id) => document.getElementById(id);
+const SLIDERS = ['nippleSpread', 'nippleHeight', 'necklineOffset', 'shirtShiftX', 'shirtFit'];
 
 function bind(settings) {
   $('enabled').checked = settings.enabled;
@@ -16,6 +17,11 @@ function bind(settings) {
   $('sensitivity').value = String(settings.sensitivity);
   $('fallbackBlur').checked = settings.fallbackBlur;
   $('debug').checked = settings.debug;
+  $('showArms').checked = settings.showArms;
+  for (const k of SLIDERS) {
+    $(k).value = String(settings[k]);
+    $(`${k}Out`).textContent = Number(settings[k]).toFixed(2);
+  }
   for (const el of document.querySelectorAll('input[name=mode]')) el.checked = el.value === settings.mode;
   for (const el of document.querySelectorAll('input[name=trigger]')) el.checked = el.value === settings.trigger;
 }
@@ -31,6 +37,24 @@ $('shirtColor').addEventListener('input', (e) => save({ shirtColor: e.target.val
 $('sensitivity').addEventListener('change', (e) => save({ sensitivity: Number(e.target.value) }));
 $('fallbackBlur').addEventListener('change', (e) => save({ fallbackBlur: e.target.checked }));
 $('debug').addEventListener('change', (e) => save({ debug: e.target.checked }));
+$('showArms').addEventListener('change', (e) => save({ showArms: e.target.checked }));
+for (const k of SLIDERS) {
+  $(k).addEventListener('input', (e) => {
+    $(`${k}Out`).textContent = Number(e.target.value).toFixed(2);
+    save({ [k]: Number(e.target.value) });
+  });
+}
+function resetSliders(keys) {
+  const patch = {};
+  for (const k of keys) {
+    $(k).value = String(DEFAULTS[k]);
+    $(`${k}Out`).textContent = DEFAULTS[k].toFixed(2);
+    patch[k] = DEFAULTS[k];
+  }
+  save(patch);
+}
+$('resetNipples').addEventListener('click', () => resetSliders(['nippleSpread', 'nippleHeight']));
+$('resetFit').addEventListener('click', () => resetSliders(['necklineOffset', 'shirtShiftX', 'shirtFit']));
 for (const el of document.querySelectorAll('input[name=mode]')) {
   el.addEventListener('change', () => save({ mode: el.value }));
 }

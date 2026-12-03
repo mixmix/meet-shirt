@@ -1,0 +1,18 @@
+{
+  "name": "meet-shirt",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Chrome extension: a virtual shirt for Google Meet when you're shirtless.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "package": "node scripts/build.mjs --zip"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "1.2.3"
+  }
+}

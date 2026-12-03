@@ -18,7 +18,7 @@
   const MIN_VIS = 0.5;
 
   function px(lm, w, h) {
-    return { x: lm.x * w, y: lm.y * h, v: lm.visibility ?? 1 };
+    return { x: lm.x * w, y: lm.y * h, v: lm.visibility ?? 1, p: lm.presence ?? 1 };
   }
 
   // Builds a body-aligned frame from the shoulders: `u` runs across the body,
@@ -72,12 +72,26 @@
     const zr = landmarks[LM.R_SHOULDER].z ?? 0;
     const turn = Math.max(-1.2, Math.min(1.2, ((zl - zr) * w) / W));
 
+    // Neck base (in body b units) just below the chin. Where the shoulder
+    // joints land relative to the visible shoulder line varies a lot with
+    // camera angle and posture, so the face is the better anchor.
+    let neckB = -0.3;
+    const ml = px(landmarks[LM.MOUTH_L], w, h);
+    const mr = px(landmarks[LM.MOUTH_R], w, h);
+    if (nose.v >= MIN_VIS && ml.v >= MIN_VIS && mr.v >= MIN_VIS) {
+      const mm = { x: (ml.x + mr.x) / 2, y: (ml.y + mr.y) / 2 };
+      const chin = { x: mm.x + (mm.x - nose.x) * 1.6, y: mm.y + (mm.y - nose.y) * 1.6 };
+      const chinB = ((chin.x - mid.x) * d.x + (chin.y - mid.y) * d.y) / W;
+      neckB = Math.max(-0.42, Math.min(-0.05, chinB + 0.2));
+    }
+
     return {
       W,
       T,
       u,
       d,
       turn,
+      neckB,
       mid,
       ls,
       rs,
@@ -94,14 +108,35 @@
     };
   }
 
-  // Approximate nipple positions from typical adult proportions relative to
-  // the MediaPipe shoulder joints. The chest sits in front of the shoulder
-  // joints, so when the torso turns its projection slides toward the far
-  // shoulder; 0.2 is that depth as a fraction of shoulder width.
-  function nipples(tf) {
+  // Nipple positions in shoulder-width units: `spread` out from the centre,
+  // `height` down from the shoulder line. Proportions vary a lot between
+  // bodies and webcam framings, so both are user-calibrated. The chest sits in
+  // front of the shoulder joints, so a turned torso slides its projection
+  // toward the far shoulder; 0.2 is that depth as a fraction of shoulder width.
+  function nipples(tf, cal) {
+    const spread = cal && cal.spread != null ? cal.spread : 0.3;
+    const b = cal && cal.height != null ? cal.height : 0.36;
     const shift = -0.2 * tf.turn;
-    const b = 0.42;
-    return [0.24 + shift, -0.24 + shift].map((a) => ({ ...tf.at(a, b), a, b }));
+    return [spread + shift, -spread + shift].map((a) => ({ ...tf.at(a, b), a, b }));
+  }
+
+  // Arm landmarks for one side (+1 = landmark 11 side), each null when
+  // MediaPipe isn't confident about it.
+  function arm(landmarks, w, h, side) {
+    // MediaPipe guesses limbs outside the frame, sometimes onto the chest,
+    // with high visibility but low presence; only trust in-frame, present
+    // points.
+    const pick = (i) => {
+      const p = px(landmarks[i], w, h);
+      const inFrame = p.x >= 0 && p.y >= 0 && p.x < w && p.y < h;
+      return inFrame && p.v >= MIN_VIS && p.p >= 0.4 ? p : null;
+    };
+    const L = side > 0;
+    return {
+      elbow: pick(L ? LM.L_ELBOW : LM.R_ELBOW),
+      wrist: pick(L ? 15 : 16),
+      hand: [L ? 17 : 18, L ? 19 : 20, L ? 21 : 22].map(pick).filter(Boolean)
+    };
   }
 
   function faceRegions(landmarks, w, h) {
@@ -125,5 +160,5 @@
     return [cheek(1), cheek(-1), { x: nose.x, y: nose.y, r: r * 0.8 }];
   }
 
-  globalThis.__meetShirtGeometry = { LM, torsoFrame, nipples, faceRegions };
+  globalThis.__meetShirtGeometry = { LM, torsoFrame, nipples, arm, faceRegions };
 })();

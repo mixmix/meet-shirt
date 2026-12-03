@@ -8,6 +8,12 @@
     trigger: 'auto',
     sensitivity: 50,
     fallbackBlur: true,
+    showArms: false,
+    necklineOffset: 0,
+    shirtShiftX: 0,
+    shirtFit: 1,
+    nippleSpread: 0.41,
+    nippleHeight: 0.25,
     debug: false
   };
   const IFRAME_ID = 'meet-shirt-detector-frame';

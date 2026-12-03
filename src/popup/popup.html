@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Meet Shirt</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Meet Shirt</h1>
+      <label class="switch"><input type="checkbox" id="enabled" /><span>On</span></label>
+    </header>
+
+    <div id="status" class="status">Open a Google Meet call to start.</div>
+
+    <fieldset>
+      <legend>Cover with</legend>
+      <div class="modes">
+        <label><input type="radio" name="mode" value="shirt" /> 👕 T-shirt</label>
+        <label><input type="radio" name="mode" value="singlet" /> 🎽 Singlet</label>
+        <label><input type="radio" name="mode" value="dressShirt" /> 👔 Dress shirt</label>
+        <label><input type="radio" name="mode" value="suit" /> 🤵 Suit</label>
+        <label><input type="radio" name="mode" value="stars" /> ⭐ Stars</label>
+        <label><input type="radio" name="mode" value="hearts" /> ❤️ Hearts</label>
+        <label><input type="radio" name="mode" value="bar" /> ▬ Censor bar</label>
+      </div>
+      <label class="row">Color <input type="color" id="shirtColor" /> <span class="hint">(suit: jacket colour)</span></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Shirt fit</legend>
+      <p class="hint" style="margin:2px 0 0">The neckline auto-fits below your chin. Tune while watching your self-view.</p>
+      <label class="row col">Up / down <span class="hint">← higher · lower →</span> <output id="necklineOffsetOut"></output>
+        <input type="range" id="necklineOffset" min="-0.2" max="0.2" step="0.01" />
+      </label>
+      <label class="row col">Left / right <output id="shirtShiftXOut"></output>
+        <input type="range" id="shirtShiftX" min="-0.2" max="0.2" step="0.01" />
+      </label>
+      <label class="row col">Fit <span class="hint">← skin tight · baggy →</span> <output id="shirtFitOut"></output>
+        <input type="range" id="shirtFit" min="0.8" max="1.35" step="0.01" />
+      </label>
+      <button id="resetFit" type="button">Reset</button>
+      <label class="row"><input type="checkbox" id="showArms" /> Show hands/arms in front of the shirt <span class="hint">(experimental)</span></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Nipple position</legend>
+      <p class="hint" style="margin:2px 0 0">Tune while watching your self-view. Units are shoulder widths from MediaPipe's shoulder joints.</p>
+      <label class="row col">Spread from centre <output id="nippleSpreadOut"></output>
+        <input type="range" id="nippleSpread" min="0.15" max="0.55" step="0.01" />
+      </label>
+      <label class="row col">Height below shoulders <output id="nippleHeightOut"></output>
+        <input type="range" id="nippleHeight" min="0.1" max="0.6" step="0.01" />
+      </label>
+      <button id="resetNipples" type="button">Reset</button>
+    </fieldset>
+
+    <fieldset>
+      <legend>When</legend>
+      <label class="row"><input type="radio" name="trigger" value="auto" /> Only when I look shirtless</label>
+      <label class="row"><input type="radio" name="trigger" value="always" /> Always</label>
+      <label class="row col">
+        Shirtless sensitivity <span class="hint">higher = covers more readily</span>
+        <input type="range" id="sensitivity" min="0" max="100" step="5" />
+      </label>
+      <label class="row"><input type="checkbox" id="fallbackBlur" /> Blur if tracking is lost while uncovered</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Advanced</legend>
+      <label class="row"><input type="checkbox" id="debug" /> Debug overlay <span class="hint">(others see it too)</span></label>
+    </fieldset>
+
+    <p class="foot">Changes apply live. Turning it on/off for a camera that's already running takes effect immediately; a new camera is wrapped when Meet opens it.</p>
+    <script src="popup.js"></script>
+  </body>
+</html>

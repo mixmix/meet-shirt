@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6a4cf5"/>
+      <stop offset="1" stop-color="#14b8c8"/>
+    </linearGradient>
+  </defs>
+  <!-- Artwork fits the Web Store's 96x96 safe area inside a 128x128 canvas. -->
+  <rect x="16" y="16" width="96" height="96" rx="24" fill="url(#bg)"/>
+  <path d="M51 35 L58 32 Q64 41 70 32 L77 35 L94 47 L87 60 L80 56 L80 92 Q64 96 48 92 L48 56 L41 60 L34 47 Z"
+        fill="#ffffff" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M58 32 Q64 41 70 32" fill="none" stroke="#d9d2ff" stroke-width="3" stroke-linecap="round"/>
+  <path class="sparkle" d="M92 22 Q93.5 28 99 29.5 Q93.5 31 92 37 Q90.5 31 85 29.5 Q90.5 28 92 22 Z" fill="#ffd84d"/>
+</svg>

@@ -1,46 +1,62 @@
 # Meet Shirt
 
-A Chrome extension that puts a virtual shirt on you in Google Meet when you're on camera shirtless. It can also cover your nipples with stars, hearts or a censor bar instead. Everything runs on your computer: no frames are uploaded anywhere.
+A Chrome extension that dresses you on camera in Google Meet when you're shirtless: a T-shirt, singlet, dress shirt or suit, or stars, hearts or a censor bar over your nipples. All video processing happens on your computer. No frames leave it.
 
-## Install (unpacked)
+## Build
 
-1. Unzip `meet-shirt.zip` somewhere permanent. Chrome loads it from that folder.
-2. Open `chrome://extensions` and turn on **Developer mode** (top right).
-3. Click **Load unpacked** and pick the `meet-shirt` folder (the one that holds `manifest.json`).
-4. Pin the extension and click it to choose a style.
-5. Reload any open Meet tab. The extension wraps the camera when Meet turns it on.
+Needs Node 20+.
 
-Works in Chrome and Edge (Chromium 111+). Not Firefox or Safari: they don't support the video-track APIs it uses.
+```bash
+sfw npm install
+```
 
-## How it works
+```bash
+npm run build
+```
 
-- `content/inject.js` runs in the Meet page and wraps `navigator.mediaDevices.getUserMedia`. Your camera track goes through `MediaStreamTrackProcessor` → overlay → `MediaStreamTrackGenerator`, and Meet gets the processed track. Meet's self-view shows exactly what others see.
-- `detector/` is a hidden extension iframe that runs MediaPipe Pose (`vendor/`). It sits in an iframe because Meet's page security policy blocks WebAssembly. About 12 times a second it receives a downscaled frame and returns body landmarks plus a "chest skin" score.
-- **Shirtless detection** compares the colour of your chest with the colour of your own cheeks. Comparing against your own face works across skin tones and lighting. Covering kicks in fast and switches off slowly.
-- **Nipple placement** starts from body proportions relative to your shoulders. It's corrected for torso rotation using MediaPipe's depth estimate, then refined by looking nearby for a spot that's redder and darker than the skin around it.
-- **Fail-safe:** if tracking is lost while you're uncovered, everything below your shoulders is blurred until tracking comes back. You can turn this off.
+This creates `dist/`, the unpacked extension. `npm run package` also writes `meet-shirt-<version>.zip` for the Chrome Web Store.
 
-## Settings (toolbar popup)
+The build copies MediaPipe's runtime out of `node_modules` and downloads the pose model, which isn't on npm, from a versioned URL. The model is checked against a pinned SHA-256 and cached in `.cache/`. `dist/vendor/SOURCES.md` lists where every third-party file came from.
 
-| Setting | Notes |
+## Run locally
+
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Click **Load unpacked** and select `dist/`.
+3. Reload any Meet tab, then turn your camera on.
+
+After changing code, run `npm run build` again and click the reload arrow on the extension's card.
+
+The extension only asks for the `storage` permission and only runs on `https://meet.google.com/*`. Chrome's **Allow access to file URLs** toggle on the details page appears for every extension with content scripts. This one doesn't need it, so leave it off.
+
+## Layout
+
+| Path | What it is |
 | --- | --- |
-| Cover with | Shirt, stars, hearts, or a censor bar |
-| Color | Shirt / pasties colour |
-| When | *Only when I look shirtless* (auto), or *Always* |
-| Sensitivity | Higher = covers more readily |
-| Blur if tracking is lost | Fail-safe described above |
-| Debug overlay | Draws landmarks and the skin score **on your outgoing video** |
+| `src/manifest.json` | Extension manifest (MV3) |
+| `src/content/inject.js` | Runs in the Meet page. Wraps `getUserMedia`, draws the garment onto each camera frame (`MediaStreamTrackProcessor` → canvas → `MediaStreamTrackGenerator`) |
+| `src/content/bridge.js` | Isolated-world script. Relays settings and hosts the detector iframe |
+| `src/detector/` | Hidden extension-origin iframe that runs MediaPipe Pose (Meet's page security policy blocks WebAssembly). Also scores chest skin and finds nipples |
+| `src/shared/geometry.js` | Body coordinate frame, neck fit, nipple estimate and arm landmarks, shared by page and detector |
+| `src/popup/` | Toolbar popup with settings |
+| `src/icons/` | Extension icons, rendered from `store/icon*.svg` |
+| `scripts/build.mjs` | Build and package |
+| `store/` | Web Store listing text, privacy policy, icon sources and promo tile |
+
+## How it decides
+
+- **Shirtless or not:** compares the colour of your chest with your own cheeks. This holds up across skin tones and lighting. Covering kicks in fast and switches off slowly.
+- **Fit:** everything is placed relative to MediaPipe's shoulder landmarks. The neckline sits just below your chin, estimated from your nose and mouth. Popup sliders nudge position and fit (tight ↔ baggy).
+- **Nipples (pasties and censor bar):** a calibrated position from the popup, corrected for torso rotation, then refined by looking nearby for a spot redder and darker than the skin around it.
+- **Fail-safe:** if tracking is lost while you're uncovered, everything below your shoulders is blurred until tracking comes back.
 
 ## Known limitations
 
-- A shirt that's close to your skin colour (beige, tan, pink) can count as "shirtless", so you'll get a virtual shirt over your real one. Lower the sensitivity or switch the extension off.
-- The overlay is drawn from about 12 detections a second, so it can lag slightly behind fast movement. The shapes are oversized to absorb this.
-- Pasties are positioned by estimate. Shirt mode covers much more area and is the safest choice.
-- Arms crossed over the chest get drawn over.
-- Turning the extension **on** mid-call needs the camera to restart, since only cameras opened after the extension loaded are wrapped. Toggle the camera off and on in Meet. Turning it off, and every other setting, applies live.
-- Peers' video isn't touched yet. That would mean processing each incoming `<video>` tile and drawing a canvas over it, which is a natural next step.
+- A skin-coloured shirt can count as "shirtless", so you'd get a virtual shirt over your real one.
+- Overlays update about 12 times a second and can trail fast movement slightly.
+- "Show hands/arms in front of the shirt" is experimental and off by default.
+- Turning the extension *on* mid-call needs the camera toggled off and on in Meet. Everything else applies live.
 
 ## Third-party
 
-- `vendor/vision_bundle.mjs` and `vendor/wasm/*`: `@mediapipe/tasks-vision` 1.2.3 (Apache-2.0, Google).
-- `vendor/pose_landmarker_lite.task`: MediaPipe Pose Landmarker (lite) model (Apache-2.0, Google).
+- [`@mediapipe/tasks-vision`](https://www.npmjs.com/package/@mediapipe/tasks-vision) 1.2.3, Apache-2.0, Google. Installed from npm.
+- MediaPipe Pose Landmarker (lite, float16, v1), Apache-2.0, Google. Downloaded at build time from `storage.googleapis.com/mediapipe-models`.
