@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Meet Shirt</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Meet Shirt</h1>
+      <label class="switch"><input type="checkbox" id="enabled" /><span>On</span></label>
+    </header>
+
+    <div id="status" class="status">Open a Google Meet call to start.</div>
+
+    <fieldset>
+      <legend>Cover with</legend>
+      <div class="modes">
+        <label><input type="radio" name="mode" value="shirt" /> 👕 Shirt</label>
+        <label><input type="radio" name="mode" value="stars" /> ⭐ Stars</label>
+        <label><input type="radio" name="mode" value="hearts" /> ❤️ Hearts</label>
+        <label><input type="radio" name="mode" value="bar" /> ▬ Censor bar</label>
+      </div>
+      <label class="row">Color <input type="color" id="shirtColor" /></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>When</legend>
+      <label class="row"><input type="radio" name="trigger" value="auto" /> Only when I look shirtless</label>
+      <label class="row"><input type="radio" name="trigger" value="always" /> Always</label>
+      <label class="row col">
+        Shirtless sensitivity <span class="hint">higher = covers more readily</span>
+        <input type="range" id="sensitivity" min="0" max="100" step="5" />
+      </label>
+      <label class="row"><input type="checkbox" id="fallbackBlur" /> Blur if tracking is lost while uncovered</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Advanced</legend>
+      <label class="row"><input type="checkbox" id="debug" /> Debug overlay <span class="hint">(others see it too)</span></label>
+    </fieldset>
+
+    <p class="foot">Changes apply live. Turning it on/off for a camera that's already running takes effect immediately; a new camera is wrapped when Meet opens it.</p>
+    <script src="popup.js"></script>
+  </body>
+</html>

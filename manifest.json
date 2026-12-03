@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Meet Shirt",
+  "version": "0.1.0",
+  "description": "Puts a virtual shirt (or pasties) on you in Google Meet when you're on camera without one. All processing stays on your computer.",
+  "permissions": ["storage"],
+  "action": {
+    "default_title": "Meet Shirt",
+    "default_popup": "popup/popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["shared/geometry.js", "content/inject.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["content/bridge.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["detector/detector.html"],
+      "matches": ["https://meet.google.com/*"]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

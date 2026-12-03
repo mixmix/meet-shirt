@@ -1,0 +1,245 @@
+// Runs inside an extension-origin iframe because Meet's page CSP doesn't allow
+// WebAssembly. Frames arrive as transferred ImageBitmaps and never leave the
+// machine.
+import { PoseLandmarker } from '../vendor/vision_bundle.mjs';
+
+const G = globalThis.__meetShirtGeometry;
+const PARENT_ORIGIN = 'https://meet.google.com';
+
+let landmarker = null;
+let lastTs = 0;
+const canvas = new OffscreenCanvas(1, 1);
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+function reply(msg) {
+  window.parent.postMessage({ source: 'meet-shirt-detector', ...msg }, PARENT_ORIGIN);
+}
+
+async function create(delegate) {
+  return PoseLandmarker.createFromOptions(
+    {
+      wasmLoaderPath: new URL('../vendor/wasm/vision_wasm_internal.js', import.meta.url).href,
+      wasmBinaryPath: new URL('../vendor/wasm/vision_wasm_internal.wasm', import.meta.url).href
+    },
+    {
+      baseOptions: {
+        modelAssetPath: new URL('../vendor/pose_landmarker_lite.task', import.meta.url).href,
+        delegate
+      },
+      runningMode: 'VIDEO',
+      numPoses: 1,
+      minPoseDetectionConfidence: 0.5,
+      minPosePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    }
+  );
+}
+
+async function init() {
+  let delegate = 'GPU';
+  try {
+    landmarker = await create('GPU');
+  } catch (err) {
+    console.warn('[meet-shirt] GPU delegate unavailable, using CPU', err);
+    delegate = 'CPU';
+    landmarker = await create('CPU');
+  }
+  reply({ type: 'ready', delegate });
+}
+
+function toYCbCr(r, g, b) {
+  return [
+    0.299 * r + 0.587 * g + 0.114 * b,
+    128 - 0.168736 * r - 0.331264 * g + 0.5 * b,
+    128 + 0.5 * r - 0.418688 * g - 0.081312 * b
+  ];
+}
+
+function median(values) {
+  if (values.length === 0) return NaN;
+  const s = values.slice().sort((a, b) => a - b);
+  return s[s.length >> 1];
+}
+
+function sampleBlock(data, w, h, cx, cy, r) {
+  let R = 0;
+  let Gc = 0;
+  let B = 0;
+  let n = 0;
+  const x0 = Math.max(0, Math.floor(cx - r));
+  const x1 = Math.min(w - 1, Math.ceil(cx + r));
+  const y0 = Math.max(0, Math.floor(cy - r));
+  const y1 = Math.min(h - 1, Math.ceil(cy + r));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const i = (y * w + x) * 4;
+      R += data[i];
+      Gc += data[i + 1];
+      B += data[i + 2];
+      n++;
+    }
+  }
+  return n ? toYCbCr(R / n, Gc / n, B / n) : null;
+}
+
+function faceReference(data, w, h, landmarks) {
+  const regions = G.faceRegions(landmarks, w, h);
+  if (!regions) return null;
+  const ys = [];
+  const cbs = [];
+  const crs = [];
+  for (const reg of regions) {
+    const step = Math.max(1, reg.r / 3);
+    for (let dy = -reg.r; dy <= reg.r; dy += step) {
+      for (let dx = -reg.r; dx <= reg.r; dx += step) {
+        const x = Math.round(reg.x + dx);
+        const y = Math.round(reg.y + dy);
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        const i = (y * w + x) * 4;
+        const [Y, Cb, Cr] = toYCbCr(data[i], data[i + 1], data[i + 2]);
+        ys.push(Y);
+        cbs.push(Cb);
+        crs.push(Cr);
+      }
+    }
+  }
+  if (ys.length < 6) return null;
+  return { Y: median(ys), Cb: median(cbs), Cr: median(crs) };
+}
+
+// Generic, deliberately wide skin gate in YCbCr; covers light to dark skin.
+function looksLikeSkin(Y, Cb, Cr) {
+  return Y > 25 && Cr >= 128 && Cr <= 185 && Cb >= 75 && Cb <= 135;
+}
+
+// Refines each proportional (rotation-corrected) estimate by looking nearby
+// for an areola: a spot redder and darker than the skin on *all* sides of it.
+// Centre-surround contrast ignores creases and the pec/arm edge, which are
+// only darker on one side. Keeps the estimate when nothing stands out (chest
+// hair, low light, a shirt).
+function findNipples(data, w, h, tf, base) {
+  const est = G.nipples(tf);
+  const r = Math.max(1, tf.W * 0.022);
+  const ringDist = r * 3;
+  const ringDirs = Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4), Math.sin((i * Math.PI) / 4)]);
+  return est.map((e) => {
+    const fallback = { x: e.x / w, y: e.y / h, found: false };
+    if (!base) return fallback;
+    let best = null;
+    for (let db = -0.08; db <= 0.08; db += 0.02) {
+      for (let da = -0.1; da <= 0.1; da += 0.02) {
+        const p = tf.at(e.a + da, e.b + db);
+        if (p.x < r || p.y < r || p.x >= w - r || p.y >= h - r) continue;
+        const s = sampleBlock(data, w, h, p.x, p.y, r);
+        if (!s) continue;
+        const [Y, Cb, Cr] = s;
+        if (Cr - base.Cr < 2 || !looksLikeSkin(Y + 20, Cb, Cr)) continue;
+        let ringY = 0;
+        let ringCr = 0;
+        let minRed = Infinity;
+        let n = 0;
+        for (const [dx, dy] of ringDirs) {
+          const q = sampleBlock(data, w, h, p.x + dx * ringDist, p.y + dy * ringDist, r);
+          if (!q) continue;
+          ringY += q[0];
+          ringCr += q[2];
+          minRed = Math.min(minRed, Cr - q[2]);
+          n++;
+        }
+        if (n < 6) continue;
+        const score = Cr - ringCr / n + 0.2 * (ringY / n - Y) + 0.5 * Math.min(0, minRed);
+        if (!best || score > best.score) best = { score, x: p.x, y: p.y };
+      }
+    }
+    if (!best || best.score < 5) return fallback;
+    return { x: best.x / w, y: best.y / h, found: true };
+  });
+}
+
+// Fraction of the chest region whose colour matches the person's own face.
+// Returns null when too little of the chest is in view to decide.
+function chestSkinFraction(data, w, h, landmarks, sensitivity) {
+  const tf = G.torsoFrame(landmarks, w, h);
+  if (!tf) return { skin: null, face: false, nipples: null };
+  const ref = faceReference(data, w, h, landmarks);
+  const tol = 5 + (sensitivity / 100) * 14;
+  const r = Math.max(1, tf.W * 0.02);
+
+  let inFrame = 0;
+  let matches = 0;
+  const skinY = [];
+  const skinCr = [];
+  const cols = 14;
+  const rows = 12;
+  for (let j = 0; j < rows; j++) {
+    const b = 0.2 + (j / (rows - 1)) * 0.6;
+    for (let i = 0; i < cols; i++) {
+      const a = -0.36 + (i / (cols - 1)) * 0.72;
+      const p = tf.at(a, b);
+      if (p.x < r || p.y < r || p.x >= w - r || p.y >= h - r) continue;
+      const s = sampleBlock(data, w, h, p.x, p.y, r);
+      if (!s) continue;
+      inFrame++;
+      const [Y, Cb, Cr] = s;
+      if (!looksLikeSkin(Y, Cb, Cr)) continue;
+      if (ref) {
+        if (Math.abs(Cb - ref.Cb) > tol || Math.abs(Cr - ref.Cr) > tol) continue;
+        if (Y < ref.Y * 0.35 || Y > ref.Y * 1.7) continue;
+      }
+      matches++;
+      skinY.push(Y);
+      skinCr.push(Cr);
+    }
+  }
+  const base = skinY.length >= 10 ? { Y: median(skinY), Cr: median(skinCr) } : null;
+  const nipples = findNipples(data, w, h, tf, base);
+  if (inFrame < cols * rows * 0.2) return { skin: null, face: !!ref, nipples };
+  return { skin: matches / inFrame, face: !!ref, nipples };
+}
+
+function analyze(bitmap, sensitivity) {
+  const w = bitmap.width;
+  const h = bitmap.height;
+  const ts = Math.max(performance.now(), lastTs + 1);
+  lastTs = ts;
+  const result = landmarker.detectForVideo(bitmap, ts);
+  const lms = result.landmarks && result.landmarks[0];
+  if (!lms) return { landmarks: null, skin: null, face: false };
+
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  ctx.drawImage(bitmap, 0, 0);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const { skin, face, nipples } = chestSkinFraction(data, w, h, lms, sensitivity);
+  return {
+    landmarks: lms.map((l) => ({ x: l.x, y: l.y, z: l.z ?? 0, visibility: l.visibility ?? 1 })),
+    skin,
+    face,
+    nipples
+  };
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== PARENT_ORIGIN) return;
+  const msg = event.data;
+  if (!msg || msg.source !== 'meet-shirt-page' || msg.type !== 'frame') return;
+  const bitmap = msg.bitmap;
+  try {
+    if (!landmarker) {
+      reply({ type: 'result', id: msg.id, landmarks: null, skin: null, face: false, notReady: true });
+      return;
+    }
+    reply({ type: 'result', id: msg.id, ...analyze(bitmap, msg.sensitivity ?? 50) });
+  } catch (err) {
+    reply({ type: 'result', id: msg.id, landmarks: null, skin: null, face: false, error: String(err) });
+  } finally {
+    bitmap.close();
+  }
+});
+
+init().catch((err) => {
+  console.error('[meet-shirt] detector failed to start', err);
+  reply({ type: 'error', message: String(err && err.message ? err.message : err) });
+});
