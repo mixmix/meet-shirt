@@ -49,8 +49,21 @@ async function fetchModel() {
   return buf;
 }
 
+// The package's "exports" map hides package.json, so resolve its entry point
+// and walk up to the folder whose package.json names it.
+async function packageDir(name) {
+  let dir = path.dirname(require.resolve(name));
+  while (true) {
+    const pj = path.join(dir, 'package.json');
+    if ((await exists(pj)) && JSON.parse(await readFile(pj, 'utf8')).name === name) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error(`Cannot find package root for ${name}`);
+    dir = parent;
+  }
+}
+
 async function main() {
-  const pkgDir = path.dirname(require.resolve('@mediapipe/tasks-vision/package.json'));
+  const pkgDir = await packageDir('@mediapipe/tasks-vision');
   const mp = JSON.parse(await readFile(path.join(pkgDir, 'package.json'), 'utf8'));
   const manifest = JSON.parse(await readFile(path.join(root, 'src/manifest.json'), 'utf8'));
   const own = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
