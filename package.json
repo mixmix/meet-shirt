@@ -1,7 +1,6 @@
 {
   "name": "meet-shirt",
   "version": "0.2.0",
-  "private": true,
   "description": "Chrome extension: a virtual shirt for Google Meet when you're shirtless.",
   "type": "module",
   "license": "MIT",
